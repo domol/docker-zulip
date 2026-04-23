@@ -1,0 +1,67 @@
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  repository_dispatch:
+    types: [safechat-server-updated]
+
+permissions:
+  contents: read
+  packages: write  # required to push to ghcr.io
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout docker-zulip
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          # Tag with both :latest and the triggering SHA for rollback capability.
+          # For repository_dispatch events, github.sha is the docker-zulip HEAD —
+          # the server-code SHA is embedded in the image via git log inside the build.
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/safechat-server:latest
+            ghcr.io/${{ github.repository_owner }}/safechat-server:${{ github.sha }}
+          build-args: |
+            ZULIP_GIT_URL=https://github.com/${{ github.repository_owner }}/safechat-server.git
+            ZULIP_GIT_REF=main
+          # GH_BUILD_PAT is a fine-grained PAT with Contents:Read on safechat-server.
+          # It is mounted as a BuildKit secret — never stored in any image layer.
+          secrets: |
+            gh_token=${{ secrets.GH_BUILD_PAT }}
+          # GitHub Actions cache keeps repeat builds fast after the first.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Deploy to server
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          # Pull the new image, then recreate only the zulip container.
+          # Postgres/Redis/RabbitMQ/Memcached are untouched.
+          # Zulip's entrypoint runs DB migrations automatically on startup.
+          script: |
+            cd ${{ secrets.DEPLOY_PATH }}
+            docker compose pull zulip
+            docker compose up -d --no-deps zulip

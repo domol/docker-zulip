@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # This is a 2-stage Docker build.  In the first stage, we build a
 # Zulip development environment image and use
 # tools/build-release-tarball to generate a production release tarball
@@ -26,16 +27,25 @@ WORKDIR /home/zulip
 
 # You can specify these in docker-compose.yml or with
 #   docker build --build-arg "ZULIP_GIT_REF=git_branch_name" .
-ARG ZULIP_GIT_URL=https://github.com/zulip/zulip.git
-ARG ZULIP_GIT_REF=11.6
+ARG ZULIP_GIT_URL=https://github.com/YOUR-ORG/safechat-server.git
+ARG ZULIP_GIT_REF=main
 
-LABEL org.opencontainers.image.source="https://github.com/zulip/docker-zulip"
+LABEL org.opencontainers.image.source="https://github.com/YOUR-ORG/safechat-docker"
 LABEL org.opencontainers.image.licenses="Apache-2.0"
-LABEL org.opencontainers.image.title="Zulip Server"
+LABEL org.opencontainers.image.title="SafeChat Server"
 LABEL org.opencontainers.image.version="$ZULIP_GIT_REF"
-LABEL org.opencontainers.image.documentation="https://zulip.readthedocs.io/projects/docker/en/latest/"
 
-RUN git clone "$ZULIP_GIT_URL" zulip
+# gh_token is a BuildKit secret — never stored in any image layer.
+# Locally (no secret): set ZULIP_GIT_URL to a public fork or SSH URL.
+# In CI: passed via --secret id=gh_token,env=GH_BUILD_PAT
+RUN --mount=type=secret,id=gh_token \
+    GH_TOKEN=$(cat /run/secrets/gh_token 2>/dev/null || true) && \
+    if [ -n "$GH_TOKEN" ]; then \
+        CLONE_URL="https://x-access-token:${GH_TOKEN}@${ZULIP_GIT_URL#https://}"; \
+    else \
+        CLONE_URL="$ZULIP_GIT_URL"; \
+    fi && \
+    git clone "$CLONE_URL" zulip
 
 WORKDIR /home/zulip/zulip
 
